@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pesanan Kue Kering</title>
+
+<!-- SheetJS (Export Excel) -->
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+
+<style>
+:root {
+  --primary: #ff8fab;
+  --bg: #f7f7f7;
+  --card: #ffffff;
+}
+
+body {
+  margin: 0;
+  font-family: Arial, sans-serif;
+  background: var(--bg);
+}
+
+header {
+  background: var(--primary);
+  color: white;
+  padding: 15px;
+  text-align: center;
+  font-size: 20px;
+  font-weight: bold;
+}
+
+.container {
+  padding: 15px;
+  max-width: 900px;
+  margin: auto;
+}
+
+.card {
+  background: var(--card);
+  padding: 15px;
+  border-radius: 12px;
+  margin-bottom: 15px;
+  box-shadow: 0 2px 6px rgba(0,0,0,.1);
+}
+
+input, select, button {
+  width: 100%;
+  padding: 10px;
+  margin: 6px 0;
+  border-radius: 8px;
+  border: 1px solid #ddd;
+}
+
+button {
+  background: var(--primary);
+  color: white;
+  border: none;
+  font-weight: bold;
+}
+
+button.danger {
+  background: #e74c3c;
+}
+
+button.secondary {
+  background: #555;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th, td {
+  padding: 8px;
+  border-bottom: 1px solid #eee;
+  text-align: center;
+}
+
+.summary {
+  display: flex;
+  justify-content: space-between;
+  font-weight: bold;
+}
+
+@media (max-width: 600px) {
+  .summary {
+    flex-direction: column;
+    gap: 5px;
+  }
+}
+</style>
+</head>
+
+<body>
+
+<header>📦 Pesanan Kue Kering</header>
+
+<div class="container">
+
+<!-- FORM -->
+<div class="card">
+  <input type="hidden" id="editId">
+
+  <label>Nama Pemesan</label>
+  <input type="text" id="nama">
+
+  <label>Jenis Kue</label>
+  <select id="jenis">
+    <option>Nastar Keju</option>
+    <option>Nastar Klasik</option>
+    <option>Kastengel</option>
+    <option>Putri Salju</option>
+    <option>Sagu Keju</option>
+    <option>Choco Rocher</option>
+    <option>Thumbprint Choco</option>
+    <option>Mini Cookies</option>
+    <option>Mini Brownie Cup</option>
+    <option>Oreo Button</option>
+  </select>
+
+  <label>Jumlah</label>
+  <input type="number" id="jumlah">
+
+  <label>Ukuran</label>
+  <select id="ukuran">
+    <option>500 ml</option>
+    <option>800 ml</option>
+    <option>1000 ml</option>
+  </select>
+
+  <button onclick="tambahItem()">➕ Tambah ke Keranjang</button>
+</div>
+
+<!-- KERANJANG -->
+<div class="card">
+  <h3>🛒 Keranjang</h3>
+  <table>
+    <thead>
+      <tr><th>Jenis</th><th>Jumlah</th><th>Ukuran</th><th></th></tr>
+    </thead>
+    <tbody id="keranjang"></tbody>
+  </table>
+
+  <div class="summary">
+    <div>Total Item: <span id="totalItem">0</span></div>
+    <div>Total Toples: <span id="totalToples">0</span></div>
+  </div>
+
+  <button onclick="simpanTransaksi()">💾 Simpan Transaksi</button>
+</div>
+
+<!-- DAFTAR -->
+<div class="card">
+  <button class="secondary" onclick="exportExcel()">⬇️ Export Excel</button>
+  <div id="list"></div>
+</div>
+
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+import {
+  getFirestore, collection, addDoc, getDocs,
+  deleteDoc, updateDoc, doc, serverTimestamp
+} from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+
+/* FIREBASE CONFIG */
+const firebaseConfig = {
+  apiKey: "AIzaSyCkzEGvVEv-jF-Qg9qGemIAgRSeqQdcThc",
+  authDomain: "pesanankue.firebaseapp.com",
+  projectId: "pesanankue",
+  storageBucket: "pesanankue.firebasestorage.app",
+  messagingSenderId: "270640296210",
+  appId: "1:270640296210:web:ee363a2e1c7aee0a6c43cb"
+};
+
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
+const colRef = collection(db, "transaksi");
+
+/* DOM */
+const nama = document.getElementById("nama");
+const jenis = document.getElementById("jenis");
+const jumlah = document.getElementById("jumlah");
+const ukuran = document.getElementById("ukuran");
+const keranjang = document.getElementById("keranjang");
+const totalItemEl = document.getElementById("totalItem");
+const totalToplesEl = document.getElementById("totalToples");
+const list = document.getElementById("list");
+const editId = document.getElementById("editId");
+
+let items = [];
+let transaksiCache = [];
+
+/* KERANJANG */
+window.tambahItem = () => {
+  if (!jumlah.value) return alert("Jumlah belum diisi");
+
+  items.push({
+    jenis: jenis.value,
+    jumlah: Number(jumlah.value),
+    ukuran: ukuran.value
+  });
+  jumlah.value = "";
+  renderKeranjang();
+};
+
+function renderKeranjang() {
+  keranjang.innerHTML = "";
+  let totalToples = 0;
+
+  items.forEach((i, idx) => {
+    totalToples += i.jumlah;
+    keranjang.innerHTML += `
+      <tr>
+        <td>${i.jenis}</td>
+        <td>${i.jumlah}</td>
+        <td>${i.ukuran}</td>
+        <td><button class="danger" onclick="hapusItem(${idx})">X</button></td>
+      </tr>
+    `;
+  });
+
+  totalItemEl.textContent = items.length;
+  totalToplesEl.textContent = totalToples;
+}
+
+window.hapusItem = i => {
+  items.splice(i,1);
+  renderKeranjang();
+};
+
+/* SIMPAN / UPDATE */
+window.simpanTransaksi = async () => {
+  if (!nama.value || items.length === 0) {
+    alert("Data belum lengkap");
+    return;
+  }
+
+  const data = {
+    nama: nama.value,
+    items: items,
+    waktu: serverTimestamp()
+  };
+
+  if (editId.value) {
+    await updateDoc(doc(db, "transaksi", editId.value), data);
+  } else {
+    await addDoc(colRef, data);
+  }
+
+  resetForm();
+  loadData();
+};
+
+function resetForm() {
+  nama.value = "";
+  items = [];
+  editId.value = "";
+  renderKeranjang();
+}
+
+/* LOAD DATA */
+async function loadData() {
+  list.innerHTML = "";
+  transaksiCache = [];
+
+  const snap = await getDocs(colRef);
+  snap.forEach(d => {
+    const data = d.data();
+    transaksiCache.push({ id: d.id, ...data });
+
+    const waktu = data.waktu?.toDate().toLocaleString("id-ID");
+
+    list.innerHTML += `
+      <div class="card">
+        <b>${data.nama}</b><br>
+        ${data.items.map(i => `• ${i.jenis} (${i.jumlah} ${i.ukuran})`).join("<br>")}
+        <br><small>🕒 ${waktu}</small><br><br>
+        <button onclick="editTransaksi('${d.id}')">✏️ Edit</button>
+        <button class="danger" onclick="hapusTransaksi('${d.id}')">🗑 Hapus</button>
+      </div>
+    `;
+  });
+}
+
+window.editTransaksi = id => {
+  const t = transaksiCache.find(x => x.id === id);
+  nama.value = t.nama;
+  items = [...t.items];
+  editId.value = id;
+  renderKeranjang();
+};
+
+window.hapusTransaksi = async id => {
+  if (confirm("Hapus transaksi?")) {
+    await deleteDoc(doc(db, "transaksi", id));
+    loadData();
+  }
+};
+
+/* EXPORT EXCEL */
+window.exportExcel = () => {
+  const rows = [];
+  transaksiCache.forEach(t => {
+    t.items.forEach(i => {
+      rows.push({
+        Nama: t.nama,
+        Jenis: i.jenis,
+        Jumlah: i.jumlah,
+        Ukuran: i.ukuran,
+        Waktu: t.waktu?.toDate().toLocaleString("id-ID")
+      });
+    });
+  });
+
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.json_to_sheet(rows);
+  XLSX.utils.book_append_sheet(wb, ws, "Pesanan");
+  XLSX.writeFile(wb, "pesanan_kue.xlsx");
+};
+
+loadData();
+</script>
+
+</body>
+</html>
